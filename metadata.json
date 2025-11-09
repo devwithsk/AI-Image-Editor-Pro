@@ -1,5 +1,7 @@
 {
   "name": "AI Image Editor Pro",
   "description": "A powerful image editing application that uses Gemini 2.5 Flash Image to modify images based on user text prompts. Upload an image, describe your desired changes, and let AI bring your vision to life.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [
+    "microphone"
+  ]
 }

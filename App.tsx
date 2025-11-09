@@ -1,3 +1,4 @@
+
 import React, { useState, useCallback, useRef, ChangeEvent, DragEvent, useEffect } from 'react';
 import { editImageWithPrompt } from './services/geminiService';
 import { fileToBase64 } from './utils/fileUtils';
@@ -9,6 +10,15 @@ import { ClearIcon } from './components/icons/ClearIcon';
 import { UndoIcon } from './components/icons/UndoIcon';
 import { RedoIcon } from './components/icons/RedoIcon';
 import { ImageZoomModal } from './components/ImageZoomModal';
+import { MicrophoneIcon } from './components/icons/MicrophoneIcon';
+
+// Add type declarations for browser-specific SpeechRecognition API
+declare global {
+  interface Window {
+    SpeechRecognition: any;
+    webkitSpeechRecognition: any;
+  }
+}
 
 interface OriginalImage {
   file: File;
@@ -16,7 +26,7 @@ interface OriginalImage {
   base64: string; // Base64 for API calls
 }
 
-const promptSuggestions = [
+const initialPromptSuggestions = [
   'Add a retro, cinematic filter',
   'Make the sky a vibrant galaxy',
   'Turn the season to autumn',
@@ -30,12 +40,78 @@ export default function App() {
   const [history, setHistory] = useState<string[]>([]); // Array of base64 strings
   const [historyIndex, setHistoryIndex] = useState<number>(-1); // -1 means original, 0+ is index in history
   const [prompt, setPrompt] = useState<string>('');
+  const [promptSuggestions, setPromptSuggestions] = useState<string[]>(initialPromptSuggestions);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [isZoomModalOpen, setIsZoomModalOpen] = useState<boolean>(false);
+  const [isListening, setIsListening] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const recognitionRef = useRef<any>(null); // To hold the SpeechRecognition instance
+
+  useEffect(() => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      console.warn("Speech recognition is not supported by this browser.");
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.continuous = false;
+    recognition.lang = 'en-US';
+    recognition.interimResults = false;
+
+    recognition.onstart = () => {
+      setIsListening(true);
+      setError(null);
+    };
+
+    recognition.onend = () => {
+      setIsListening(false);
+    };
+
+    recognition.onerror = (event: any) => {
+      let errorMessage = `Speech recognition error: ${event.error}`;
+      if (event.error === 'no-speech') {
+        errorMessage = "No speech was detected. Please try again.";
+      } else if (event.error === 'audio-capture') {
+        errorMessage = "Microphone not found. Please ensure it's connected and enabled.";
+      } else if (event.error === 'not-allowed') {
+        errorMessage = "Microphone access was denied. Please allow microphone access in your browser settings.";
+      }
+      setError(errorMessage);
+      setIsListening(false);
+    };
+
+    recognition.onresult = (event: any) => {
+      const transcript = event.results[event.results.length - 1][0].transcript.trim();
+      setPrompt(prev => (prev ? `${prev} ${transcript}` : transcript));
+    };
+
+    recognitionRef.current = recognition;
+
+    return () => {
+      if (recognitionRef.current) {
+        recognitionRef.current.stop();
+      }
+    };
+  }, []);
+
+  const handleMicClick = () => {
+    if (!recognitionRef.current) return;
+
+    if (isListening) {
+      recognitionRef.current.stop();
+    } else {
+      try {
+        recognitionRef.current.start();
+      } catch (e) {
+        setError("Could not start speech recognition. Please check your microphone.");
+        setIsListening(false);
+      }
+    }
+  };
 
   const handleImageUpload = async (file: File) => {
     if (file && file.type.startsWith('image/')) {
@@ -91,6 +167,14 @@ export default function App() {
       return;
     }
 
+    const currentPrompt = prompt.trim();
+    
+    // Add prompt to suggestions and clear input field
+    setPromptSuggestions(prev => 
+      [currentPrompt, ...prev.filter(p => p !== currentPrompt)].slice(0, 6)
+    );
+    setPrompt('');
+
     setIsLoading(true);
     setError(null);
 
@@ -101,7 +185,7 @@ export default function App() {
       const newImageBase64 = await editImageWithPrompt(
         baseImageForEdit,
         mimeType,
-        prompt
+        currentPrompt
       );
 
       const newHistory = history.slice(0, historyIndex + 1);
@@ -242,14 +326,30 @@ export default function App() {
               <label htmlFor="prompt" className="block text-xl font-semibold mb-3 text-gray-300">
                 Editing Prompt
               </label>
-              <textarea
-                id="prompt"
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                placeholder="e.g., 'Add a retro cinematic filter'..."
-                className="w-full h-24 p-3 bg-gray-900/70 border border-gray-600 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 transition-colors"
-                disabled={!originalImage || isLoading}
-              />
+              <div className="relative">
+                <textarea
+                  id="prompt"
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  placeholder="e.g., 'Add a retro cinematic filter' or click the mic to speak..."
+                  className="w-full h-24 p-3 pr-12 bg-gray-900/70 border border-gray-600 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 transition-colors"
+                  disabled={!originalImage || isLoading}
+                />
+                <button
+                  type="button"
+                  onClick={handleMicClick}
+                  disabled={!originalImage || isLoading}
+                  className={`absolute right-3 top-1/2 -translate-y-1/2 p-2 rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-gray-900 focus:ring-purple-500 disabled:opacity-50 disabled:cursor-not-allowed ${
+                    isListening
+                      ? 'bg-red-600 text-white animate-pulse'
+                      : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
+                  }`}
+                  aria-label={isListening ? 'Stop listening' : 'Start listening'}
+                  title={isListening ? 'Stop listening' : 'Start listening'}
+                >
+                  <MicrophoneIcon className="w-5 h-5" />
+                </button>
+              </div>
               <div className="mt-3 flex flex-wrap gap-2">
                 {promptSuggestions.map((suggestion) => (
                   <button
